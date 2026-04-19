@@ -4,6 +4,7 @@ Trains ResNet50 with 4 different optimizers and compares performance
 """
 
 import os
+import argparse
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
@@ -25,7 +26,7 @@ IMAGE_HEIGHT = 380
 IMAGE_SIZE = 224  # Standard size for ResNet50 with pre-trained weights
 BATCH_SIZE = 32
 EPOCHS = 15
-BEST_OPTIMIZER_BY = "val_loss"  # "val_loss" or "val_iou"
+BEST_OPTIMIZER_BY = "val_iou"  # "val_loss" or "val_iou"
 
 OUTPUT_DIR = Path("outputs")
 OUTPUT_DIR.mkdir(exist_ok=True)
@@ -36,11 +37,21 @@ OUTPUT_DIR.mkdir(exist_ok=True)
 def load_data():
     """Load and preprocess training data"""
     print("Loading data...")
-    df = pd.read_csv(TRAIN_CSV)
-    df.columns = ["image", "xmin", "ymin", "xmax", "ymax"]
+    raw_df = pd.read_csv(TRAIN_CSV)
+    raw_df.columns = ["image", "xmin", "ymin", "xmax", "ymax"]
     
     for col in ["xmin", "ymin", "xmax", "ymax"]:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
+        raw_df[col] = pd.to_numeric(raw_df[col], errors="coerce")
+
+    # This model predicts one box per image. The dataset has multiple car boxes per
+    # image, which creates conflicting supervision and causes "average center box"
+    # collapse. Keep one representative target per image (largest box).
+    raw_df["box_area"] = (raw_df["xmax"] - raw_df["xmin"]) * (raw_df["ymax"] - raw_df["ymin"])
+    df = (
+        raw_df.sort_values("box_area", ascending=False)
+        .drop_duplicates(subset=["image"], keep="first")
+        .reset_index(drop=True)
+    )
     
     df["image_path"] = df["image"].apply(lambda x: str(TRAIN_IMAGES_DIR / x))
     
@@ -50,15 +61,22 @@ def load_data():
     df["xmax_norm"] = df["xmax"] / IMAGE_WIDTH
     df["ymax_norm"] = df["ymax"] / IMAGE_HEIGHT
     
-    print(f"✓ Loaded {len(df)} annotations, {df['image'].nunique()} unique images")
+    print(f"✓ Loaded {len(raw_df)} annotations across {raw_df['image'].nunique()} unique images")
+    print(f"✓ Using {len(df)} one-box targets (largest car per image)")
     return df
 
 
-def load_image(path):
+def load_image(path, training=False):
     """Load and preprocess image"""
     image = tf.io.read_file(path)
     image = tf.image.decode_jpeg(image, channels=3)
     image = tf.image.resize(image, (IMAGE_SIZE, IMAGE_SIZE))
+
+    if training:
+        image = tf.image.random_flip_left_right(image)
+        image = tf.image.random_brightness(image, max_delta=0.08)
+        image = tf.image.random_contrast(image, lower=0.9, upper=1.1)
+
     image = tf.cast(image, tf.float32)
     # ResNet50 preprocessing: scale to [-1, 1]
     image = tf.keras.applications.resnet50.preprocess_input(image)
@@ -76,8 +94,8 @@ def make_dataset(frame, training=False, batch_size=BATCH_SIZE):
         dataset = dataset.shuffle(buffer_size=len(frame), reshuffle_each_iteration=True)
     
     dataset = dataset.map(
-        lambda path, box: (load_image(path), box),
-        num_parallel_calls=tf.data.AUTOTUNE
+        lambda path, box: (load_image(path, training=training), box),
+        num_parallel_calls=tf.data.AUTOTUNE,
     )
     dataset = dataset.batch(batch_size).prefetch(tf.data.AUTOTUNE)
     return dataset
@@ -150,7 +168,7 @@ def train_with_optimizer(train_ds, val_ds, optimizer_name, optimizer, model, bas
     # Compile
     model.compile(
         optimizer=optimizer,
-        loss="mse",
+        loss=keras.losses.Huber(delta=0.1),
         metrics=[iou_metric],
     )
     
@@ -187,7 +205,7 @@ def train_with_optimizer(train_ds, val_ds, optimizer_name, optimizer, model, bas
     return history, elapsed
 
 
-def compare_optimizers(train_ds, val_ds):
+def compare_optimizers(train_ds, val_ds, optimizer_names=None):
     """Train and compare all 4 optimizers"""
     optimizers = {
         "Adam": keras.optimizers.Adam(learning_rate=1e-4),
@@ -195,6 +213,11 @@ def compare_optimizers(train_ds, val_ds):
         "RMSprop": keras.optimizers.RMSprop(learning_rate=1e-4),
         "Adagrad": keras.optimizers.Adagrad(learning_rate=1e-2),
     }
+
+    if optimizer_names:
+        optimizers = {name: optimizers[name] for name in optimizer_names if name in optimizers}
+        if not optimizers:
+            raise ValueError("No valid optimizers selected. Choose from: Adam, SGD, RMSprop, Adagrad")
     
     results = {}
     models = {}
@@ -401,6 +424,15 @@ def save_summary_csv(results, output_path):
 # MAIN EXECUTION
 # ============================================================================
 def main():
+    parser = argparse.ArgumentParser(description="Train car bounding box model")
+    parser.add_argument(
+        "--optimizers",
+        nargs="+",
+        default=["Adam", "SGD", "RMSprop", "Adagrad"],
+        help="Optimizers to train (e.g., --optimizers Adam)",
+    )
+    args = parser.parse_args()
+
     print("\n" + "="*70)
     print("CAR DETECTION - OPTIMIZER COMPARISON STUDY")
     print("="*70)
@@ -416,8 +448,11 @@ def main():
     train_ds = make_dataset(train_df, training=True)
     val_ds = make_dataset(val_df, training=False)
     
-    # Train with all optimizers
-    results, models = compare_optimizers(train_ds, val_ds)
+    selected_optimizers = [opt.strip() for opt in args.optimizers]
+    print(f"Selected optimizers: {', '.join(selected_optimizers)}")
+
+    # Train with selected optimizers
+    results, models = compare_optimizers(train_ds, val_ds, optimizer_names=selected_optimizers)
     
     # Print summary
     best_optimizer = print_summary(results, selection_metric=BEST_OPTIMIZER_BY)
@@ -448,7 +483,7 @@ def main():
     # Compile with lower learning rate
     model.compile(
         optimizer=keras.optimizers.Adam(learning_rate=1e-5),
-        loss="mse",
+        loss=keras.losses.Huber(delta=0.1),
         metrics=[iou_metric],
     )
     

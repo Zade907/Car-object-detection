@@ -49,6 +49,7 @@ This will:
 - Load & preprocess all training images
 - Train ResNet50 with 4 different optimizers sequentially
 - Save comparison plots → `outputs/optimizer_comparison.png`
+- Save clean presentation chart → `outputs/optimizer_comparison_clean.png`
 - Save best model → `outputs/best_model_<OPT>.keras`
 - Fine-tune best model → `outputs/final_model.keras`
 
@@ -102,6 +103,11 @@ Dense(4, Sigmoid)  ← [xmin, ymin, xmax, ymax] normalized ∈ [0,1]
 - Metric: IoU (Intersection over Union)
 - Early Stopping: patience=5 on validation IoU
 - Learning Rate Plateau: 0.5× reduction, patience=3
+- Selection criterion for the saved best model is configurable in `src/train.py` using `BEST_OPTIMIZER_BY`:
+  - `"val_loss"` selects lowest validation loss
+  - `"val_iou"` selects highest validation IoU
+
+`src/train.py` now also writes `outputs/optimizer_summary.csv` with both final and best-per-epoch values for each optimizer.
 
 ## 📈 Training Strategy
 
@@ -119,12 +125,14 @@ Dense(4, Sigmoid)  ← [xmin, ymin, xmax, ymax] normalized ∈ [0,1]
 
 ## 📦 Outputs
 
-| File                               | Description                               |
-| ---------------------------------- | ----------------------------------------- |
-| `outputs/optimizer_comparison.png` | Loss + IoU curves for all 4 optimizers    |
-| `outputs/best_model_<OPT>.keras`   | Best model from Phase 1                   |
-| `outputs/final_model.keras`        | Fine-tuned final model for inference      |
-| `outputs/batch_results/`           | Batch prediction results with green boxes |
+| File                                     | Description                                        |
+| ---------------------------------------- | -------------------------------------------------- |
+| `outputs/optimizer_comparison.png`       | Loss + IoU curves for all 4 optimizers             |
+| `outputs/optimizer_comparison_clean.png` | Clean bar-chart comparison for report/presentation |
+| `outputs/optimizer_summary.csv`          | Tabular ranking metrics for all optimizers         |
+| `outputs/best_model_<OPT>.keras`         | Best model from Phase 1                            |
+| `outputs/final_model.keras`              | Fine-tuned final model for inference               |
+| `outputs/batch_results/`                 | Batch prediction results with green boxes          |
 
 ## 🔬 Key Concepts
 
@@ -139,7 +147,7 @@ Dense(4, Sigmoid)  ← [xmin, ymin, xmax, ymax] normalized ∈ [0,1]
 ## 📈 Expected Results
 
 - **Training Loss**: ~0.05-0.15 (converges after 8-10 epochs)
-- **Validation IoU**: ~0.3-0.5 (depending on data quality)
+- **Validation IoU**: ~0.02-0.06 (dataset-dependent)
 - **Inference Time**: ~50-100ms per image (CPU)
 - **Best Optimizer**: Usually Adam or RMSprop for vision tasks
 
