@@ -1,0 +1,43 @@
+# Python cache/artifacts
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Jupyter
+.ipynb_checkpoints/
+*.executed.ipynb
+
+# IDE/editor
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Large training artifacts
+*.keras
+*.h5
+*.hdf5
+*.ckpt
+
+# Output folders and generated images
+output/
+outputs/*
+!outputs/.gitkeep
+!outputs/optimizer_comparison.png
+!outputs/optimizer_summary.csv
+
+# Logs
+*.log
+
+# Optional local dataset path (if copied into repo)
+data/

@@ -25,6 +25,7 @@ IMAGE_HEIGHT = 380
 IMAGE_SIZE = 224  # Standard size for ResNet50 with pre-trained weights
 BATCH_SIZE = 32
 EPOCHS = 15
+BEST_OPTIMIZER_BY = "val_loss"  # "val_loss" or "val_iou"
 
 OUTPUT_DIR = Path("outputs")
 OUTPUT_DIR.mkdir(exist_ok=True)
@@ -203,6 +204,13 @@ def compare_optimizers(train_ds, val_ds):
         history, elapsed = train_with_optimizer(
             train_ds, val_ds, opt_name, optimizer, model, base_model
         )
+
+        val_loss_history = history.history["val_loss"]
+        val_iou_history = history.history["val_iou_metric"]
+        best_val_loss = float(np.min(val_loss_history))
+        best_val_iou = float(np.max(val_iou_history))
+        best_val_loss_epoch = int(np.argmin(val_loss_history)) + 1
+        best_val_iou_epoch = int(np.argmax(val_iou_history)) + 1
         
         results[opt_name] = {
             "history": history,
@@ -211,6 +219,10 @@ def compare_optimizers(train_ds, val_ds):
             "final_val_loss": history.history["val_loss"][-1],
             "final_iou": history.history["iou_metric"][-1],
             "final_val_iou": history.history["val_iou_metric"][-1],
+            "best_val_loss": best_val_loss,
+            "best_val_iou": best_val_iou,
+            "best_val_loss_epoch": best_val_loss_epoch,
+            "best_val_iou_epoch": best_val_iou_epoch,
         }
         models[opt_name] = model
     
@@ -218,78 +230,171 @@ def compare_optimizers(train_ds, val_ds):
 
 
 def plot_comparison(results, output_path="outputs/optimizer_comparison.png"):
-    """Plot optimizer comparison"""
-    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    fig.suptitle("Optimizer Comparison: Adam vs SGD vs RMSprop vs Adagrad", fontsize=16, fontweight="bold")
-    
-    # Training Loss
-    ax = axes[0, 0]
-    for opt, res in results.items():
-        ax.plot(res["history"].history["loss"], marker="o", label=opt, linewidth=2)
-    ax.set_title("Training Loss", fontweight="bold")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("MSE Loss")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-    
-    # Validation Loss
-    ax = axes[0, 1]
-    for opt, res in results.items():
-        ax.plot(res["history"].history["val_loss"], marker="s", label=opt, linewidth=2)
-    ax.set_title("Validation Loss", fontweight="bold")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("MSE Loss")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-    
-    # Training IoU
-    ax = axes[1, 0]
-    for opt, res in results.items():
-        ax.plot(res["history"].history["iou_metric"], marker="^", label=opt, linewidth=2)
-    ax.set_title("Training IoU", fontweight="bold")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("IoU Metric")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-    
-    # Validation IoU
-    ax = axes[1, 1]
-    for opt, res in results.items():
-        ax.plot(res["history"].history["val_iou_metric"], marker="d", label=opt, linewidth=2)
-    ax.set_title("Validation IoU", fontweight="bold")
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("IoU Metric")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-    
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=150, bbox_inches="tight")
-    print(f"\n✓ Saved comparison plot: {output_path}")
-    plt.close()
+    """Plot clean optimizer comparison curves and summary bars."""
+    plt.style.use("seaborn-v0_8-whitegrid")
+    colors = {
+        "Adam": "#1f77b4",
+        "SGD": "#ff7f0e",
+        "RMSprop": "#2ca02c",
+        "Adagrad": "#d62728",
+    }
+
+    fig, axes = plt.subplots(2, 2, figsize=(15, 10))
+    fig.suptitle("Optimizer Comparison: Training Curves", fontsize=16, fontweight="bold")
+
+    metric_specs = [
+        ("loss", "Training Loss", "MSE"),
+        ("val_loss", "Validation Loss", "MSE"),
+        ("iou_metric", "Training IoU", "IoU"),
+        ("val_iou_metric", "Validation IoU", "IoU"),
+    ]
+
+    for ax, (metric_key, title, y_label) in zip(axes.ravel(), metric_specs):
+        for opt, res in results.items():
+            values = res["history"].history[metric_key]
+            epochs = np.arange(1, len(values) + 1)
+            ax.plot(
+                epochs,
+                values,
+                label=opt,
+                linewidth=2.2,
+                color=colors.get(opt),
+                alpha=0.95,
+            )
+
+            # Highlight best point for validation metrics only.
+            if metric_key == "val_loss":
+                best_idx = int(np.argmin(values))
+                ax.scatter(
+                    epochs[best_idx],
+                    values[best_idx],
+                    color=colors.get(opt),
+                    s=35,
+                    zorder=3,
+                )
+            elif metric_key == "val_iou_metric":
+                best_idx = int(np.argmax(values))
+                ax.scatter(
+                    epochs[best_idx],
+                    values[best_idx],
+                    color=colors.get(opt),
+                    s=35,
+                    zorder=3,
+                )
+
+        ax.set_title(title, fontweight="bold")
+        ax.set_xlabel("Epoch")
+        ax.set_ylabel(y_label)
+        ax.set_xticks(np.arange(1, EPOCHS + 1))
+        ax.grid(True, linestyle="--", alpha=0.35)
+
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.01))
+    plt.tight_layout(rect=[0, 0, 1, 0.96])
+    plt.savefig(output_path, dpi=180, bbox_inches="tight")
+    print(f"\n✓ Saved comparison curves: {output_path}")
+    plt.close(fig)
+
+    # Clean bar summary for quick comparison in reports/presentations.
+    summary_path = Path(output_path).with_name("optimizer_comparison_clean.png")
+    optimizers = list(results.keys())
+    best_val_loss = [results[o]["best_val_loss"] for o in optimizers]
+    best_val_iou = [results[o]["best_val_iou"] for o in optimizers]
+    times = [results[o]["time"] for o in optimizers]
+
+    fig2, axes2 = plt.subplots(1, 3, figsize=(15, 4.8))
+    fig2.suptitle("Optimizer Comparison: Best Validation Metrics", fontsize=15, fontweight="bold")
+
+    x = np.arange(len(optimizers))
+    bar_colors = [colors.get(o) for o in optimizers]
+
+    axes2[0].bar(x, best_val_loss, color=bar_colors)
+    axes2[0].set_title("Best Validation Loss (lower better)")
+    axes2[0].set_xticks(x, optimizers, rotation=15)
+    axes2[0].set_ylabel("MSE")
+
+    axes2[1].bar(x, best_val_iou, color=bar_colors)
+    axes2[1].set_title("Best Validation IoU (higher better)")
+    axes2[1].set_xticks(x, optimizers, rotation=15)
+    axes2[1].set_ylabel("IoU")
+
+    axes2[2].bar(x, times, color=bar_colors)
+    axes2[2].set_title("Training Time")
+    axes2[2].set_xticks(x, optimizers, rotation=15)
+    axes2[2].set_ylabel("Seconds")
+
+    for ax in axes2:
+        ax.grid(True, axis="y", linestyle="--", alpha=0.3)
+
+    plt.tight_layout(rect=[0, 0, 1, 0.93])
+    plt.savefig(summary_path, dpi=180, bbox_inches="tight")
+    print(f"✓ Saved clean summary chart: {summary_path}")
+    plt.close(fig2)
 
 
-def print_summary(results):
-    """Print summary table"""
+def print_summary(results, selection_metric=BEST_OPTIMIZER_BY):
+    """Print summary table and return selected optimizer."""
     print("\n" + "="*100)
     print("OPTIMIZER COMPARISON SUMMARY")
     print("="*100)
-    print(f"{'Optimizer':<12} {'Val Loss':<12} {'Val IoU':<12} {'Time (s)':<12} {'Rank':<8}")
+    print(
+        f"{'Optimizer':<12} {'Final ValLoss':<14} {'Best ValLoss':<14} "
+        f"{'Final ValIoU':<14} {'Best ValIoU':<14} {'Time (s)':<10}"
+    )
     print("-"*100)
-    
-    sorted_results = sorted(results.items(), key=lambda x: x[1]["final_val_loss"])
-    for rank, (opt_name, res) in enumerate(sorted_results, 1):
+
+    for opt_name, res in results.items():
         print(
-            f"{opt_name:<12} {res['final_val_loss']:<12.6f} {res['final_val_iou']:<12.6f} "
-            f"{res['time']:<12.2f} {'🥇' if rank == 1 else '🥈' if rank == 2 else '🥉' if rank == 3 else '  ':<8}"
+            f"{opt_name:<12} {res['final_val_loss']:<14.6f} {res['best_val_loss']:<14.6f} "
+            f"{res['final_val_iou']:<14.6f} {res['best_val_iou']:<14.6f} {res['time']:<10.2f}"
         )
-    
-    best_opt = sorted_results[0][0]
+
+    rank_by_loss = sorted(results.items(), key=lambda x: x[1]["best_val_loss"])
+    rank_by_iou = sorted(results.items(), key=lambda x: x[1]["best_val_iou"], reverse=True)
+
+    print("\nRanking by best validation loss (lower is better):")
+    for rank, (opt_name, res) in enumerate(rank_by_loss, 1):
+        print(f"  {rank}. {opt_name:<10} best_val_loss={res['best_val_loss']:.6f} (epoch {res['best_val_loss_epoch']})")
+
+    print("\nRanking by best validation IoU (higher is better):")
+    for rank, (opt_name, res) in enumerate(rank_by_iou, 1):
+        print(f"  {rank}. {opt_name:<10} best_val_iou={res['best_val_iou']:.6f} (epoch {res['best_val_iou_epoch']})")
+
+    if selection_metric == "val_iou":
+        best_opt = rank_by_iou[0][0]
+    else:
+        best_opt = rank_by_loss[0][0]
+
     print("="*100)
-    print(f"\n🏆 BEST OPTIMIZER: {best_opt}")
-    print(f"   Validation Loss: {sorted_results[0][1]['final_val_loss']:.6f}")
-    print(f"   Validation IoU: {sorted_results[0][1]['final_val_iou']:.6f}\n")
+    print(f"\nSelection metric: {selection_metric}")
+    print(f"🏆 SELECTED OPTIMIZER: {best_opt}")
+    print(f"   Best Validation Loss: {results[best_opt]['best_val_loss']:.6f}")
+    print(f"   Best Validation IoU: {results[best_opt]['best_val_iou']:.6f}\n")
     
     return best_opt
+
+
+def save_summary_csv(results, output_path):
+    """Save optimizer comparison summary to CSV for reproducible reporting."""
+    rows = []
+    for opt_name, res in results.items():
+        rows.append(
+            {
+                "optimizer": opt_name,
+                "final_val_loss": res["final_val_loss"],
+                "best_val_loss": res["best_val_loss"],
+                "final_val_iou": res["final_val_iou"],
+                "best_val_iou": res["best_val_iou"],
+                "best_val_loss_epoch": res["best_val_loss_epoch"],
+                "best_val_iou_epoch": res["best_val_iou_epoch"],
+                "time_seconds": res["time"],
+            }
+        )
+
+    summary_df = pd.DataFrame(rows)
+    summary_df = summary_df.sort_values("best_val_loss", ascending=True)
+    summary_df.to_csv(output_path, index=False)
+    print(f"✓ Saved optimizer summary: {output_path}")
 
 
 # ============================================================================
@@ -315,7 +420,8 @@ def main():
     results, models = compare_optimizers(train_ds, val_ds)
     
     # Print summary
-    best_optimizer = print_summary(results)
+    best_optimizer = print_summary(results, selection_metric=BEST_OPTIMIZER_BY)
+    save_summary_csv(results, OUTPUT_DIR / "optimizer_summary.csv")
     
     # Plot comparison
     plot_comparison(results, OUTPUT_DIR / "optimizer_comparison.png")
