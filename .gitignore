@@ -36,6 +36,8 @@ outputs/*
 !outputs/optimizer_comparison.png
 !outputs/optimizer_comparison_clean.png
 !outputs/optimizer_summary.csv
+!outputs/correct_samples/
+!outputs/correct_samples/*
 
 # Logs
 *.log
